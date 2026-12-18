@@ -5,6 +5,7 @@ pipeline {
         choice(name: 'JDK_MODE', choices: ['parallel', 'sequential'], description: 'Comparer la durée')
         string(name: 'MAVEN_JDK17', defaultValue: 'maven:3.9.9-eclipse-temurin-17', description: 'Image autorisée labo')
         string(name: 'MAVEN_JDK21', defaultValue: 'maven:3.9.9-eclipse-temurin-21', description: 'Image autorisée labo')
+        string(name: 'SMOKE_PORT', defaultValue: '18080', description: 'Port local libre attribué')
         string(name: 'SONAR_SERVER', defaultValue: 'SonarQube', description: 'Nom déclaré dans Jenkins')
         string(name: 'SONAR_SCANNER_VERSION', defaultValue: '5.0.0.4389', description: 'Adapter à la version validée au labo')
         string(name: 'SONAR_PROJECT_KEY', defaultValue: 'code212-reservations', description: 'Projet SonarQube')
@@ -44,7 +45,30 @@ pipeline {
                 }
             }
         }
-        stage('Livraison démo') { steps { echo 'Quality Gate accepté' } }
+        stage('Artifact validé') {
+            steps {
+                sh 'cp target/reservations-1.0.0.jar .; sha256sum reservations-1.0.0.jar | tee artifact.sha256'
+                archiveArtifacts artifacts: 'reservations-1.0.0.jar,artifact.sha256,revision.txt', fingerprint: true
+                stash name: 'validated-jar', includes: 'reservations-1.0.0.jar,artifact.sha256,scripts/smoke-jar.sh'
+            }
+        }
+        stage('Approbation main') {
+            when { beforeInput true; branch 'main' }
+            options { timeout(time: 10, unit: 'MINUTES') }
+            input { message 'Promouvoir le JAR validé ?'; ok 'Approuver' }
+            steps { echo 'Promotion autorisée' }
+        }
+        stage('Recette du JAR') {
+            when { branch 'main' }
+            steps {
+                dir('promotion') {
+                    deleteDir()
+                    unstash 'validated-jar'
+                    sh 'bash scripts/smoke-jar.sh "$SMOKE_PORT"'
+                }
+            }
+            post { always { archiveArtifacts artifacts: 'promotion/smoke.log,promotion/health.txt', allowEmptyArchive: true } }
+        }
     }
 }
 
